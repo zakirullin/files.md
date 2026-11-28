@@ -606,6 +606,114 @@ test('sync changes from client, update clientLastModified & lastClientModified',
     expect(serverFiles['New file.md'].lastClientModified).toEqual(clientFileLastModified);
 });
 
+test('chat message sent before first sync is not lost', async ({ page }) => {
+    await createFileOnServer('Chat.md', '\n- [ ] `09:00` from other device\n');
+
+    // Hold every API call until the message is sent.
+    let release;
+    const gate = new Promise(r => release = r);
+    await page.route('http://localhost:8080/**', async (route) => {
+        await gate;
+        await route.continue();
+    });
+
+    await setup(page);
+
+    await sendChatMessage(page, 'test');
+    release();
+    await page.waitForTimeout(3000);
+
+    const local = await readLocalFile(page, '/Chat.md');
+    expect(local).toContain('from other device');
+    expect(local).toContain('test');
+    const remote = await readServerFile('Chat.md');
+    expect(remote).toContain('from other device');
+    expect(remote).toContain('test');
+});
+
+test('chat modal message sent before first sync is not lost', async ({ page }) => {
+    await createFileOnServer('Chat.md', '\n- [ ] `09:00` from other device\n');
+
+    let release;
+    const gate = new Promise(r => release = r);
+    await page.route('http://localhost:8080/**', async (route) => {
+        await gate;
+        await route.continue();
+    });
+
+    await setup(page);
+
+    // Chat as a modal over a regular file, so Chat.md is not editor.path.
+    await page.click(`#tree .tree-item:has-text('Notes')`);
+    await page.waitForTimeout(200);
+    await page.evaluate(() => openChatModal());
+    await sendChatMessage(page, 'test');
+    release();
+    await page.waitForTimeout(3000);
+
+    const local = await readLocalFile(page, '/Chat.md');
+    expect(local).toContain('from other device');
+    expect(local).toContain('test');
+    const remote = await readServerFile('Chat.md');
+    expect(remote).toContain('from other device');
+    expect(remote).toContain('test');
+});
+
+test('chat message sent while syncFile is in flight is not lost', async ({ page }) => {
+    await setup(page);
+    await page.waitForTimeout(1500);
+
+    // Hold the next /syncFile request.
+    let hold = true;
+    let release;
+    const gate = new Promise(r => release = r);
+    let held;
+    const heldPromise = new Promise(r => held = r);
+    await page.route('http://localhost:8080/syncFile', async (route) => {
+        if (hold) {
+            hold = false;
+            held();
+            await gate;
+        }
+        await route.continue();
+    });
+
+    await sendChatMessage(page, 'first');
+    await heldPromise;
+
+    // Second message lands on disk while the first sync is in flight,
+    // and the server copy changes so the response carries merged content.
+    await sendChatMessage(page, 'second');
+    await createFileOnServer('Chat.md', (await readServerFile('Chat.md')) + '\n- [ ] `09:00` from other device\n');
+    release();
+    await page.waitForTimeout(3000);
+
+    const local = await readLocalFile(page, '/Chat.md');
+    expect(local).toContain('first');
+    expect(local).toContain('second');
+    expect(local).toContain('from other device');
+    const remote = await readServerFile('Chat.md');
+    expect(remote).toContain('first');
+    expect(remote).toContain('second');
+    expect(remote).toContain('from other device');
+});
+
+async function sendChatMessage(page, text) {
+    await page.fill('#chat-input', text);
+    await page.press('#chat-input', 'Enter');
+    await page.waitForSelector(`.message-content:has-text('${text}')`);
+}
+
+async function readLocalFile(page, filepath) {
+    return page.evaluate(async (p) => {
+        return (await (await getFileHandle(p)).getFile()).text();
+    }, filepath);
+}
+
+async function readServerFile(filepath) {
+    return fs.readFile(path.join(getServerDir(), filepath), 'utf8').catch(() => '');
+}
+
 async function createFileOnServer(filepath, content) {
     const p = path.join(getServerDir(), filepath);
 

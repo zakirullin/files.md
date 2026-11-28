@@ -490,6 +490,14 @@ async function syncLocalFileWithServer(path) {
         // if status is "merged" or "ok", it means it means we have changes to write.
         serverFile = json;
 
+        // File changed while in flight: don't overwrite it, resync so the server merges it.
+        const currentContent = await (await (await getFileHandle(path)).getFile()).text();
+        if (currentContent !== content) {
+            log(`${path} changed during sync, resyncing`);
+            needsResyncWithServer[path] = true;
+            return;
+        }
+
         // We have either of these:
         // 1) New file from server
         // 2) Modified only on server
