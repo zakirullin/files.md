@@ -55,6 +55,7 @@ class SearchModal {
 
         const list = document.getElementById('search-results');
         list.innerHTML = '';
+        this.setProgress(null);
 
         if (this.fullText) {
             this.focusedIndex = 0;
@@ -207,6 +208,8 @@ class SearchModal {
         });
 
         const matches = [];
+        let done = 0;
+        this.setProgress(0);
         await Promise.all(paths.map(async path => {
             try {
                 const text = await (await getMemFile(path).handle.getFile()).text();
@@ -225,9 +228,13 @@ class SearchModal {
                     after: lineText.slice(col + query.length, to) + (to < lineText.length ? '…' : ''),
                 });
             } catch (e) {
+            } finally {
+                done++;
+                if (searchId === this.searchId) this.setProgress(done / paths.length);
             }
         }));
         if (searchId !== this.searchId) return;
+        this.setProgress(null);
 
         const list = document.getElementById('search-results');
         matches.sort((a, b) => a.path.localeCompare(b.path)).forEach(({path, line, before, match, after}) => {
@@ -320,7 +327,14 @@ class SearchModal {
         }
     }
 
+    setProgress(fraction) {
+        const bar = document.getElementById('search-progress');
+        bar.style.display = fraction === null ? 'none' : 'block';
+        bar.firstElementChild.style.width = `${(fraction || 0) * 100}%`;
+    }
+
     close() {
+        this.setProgress(null);
         document.getElementById('search').style.display = 'none';
         document.getElementById('search').classList.remove('modal-reversed');
         // Drop the keep-actions-visible flag set by to-file-btn (today.js).

@@ -354,6 +354,21 @@ a:hover {
     outline: none;
 }
 
+#search-progress {
+    height: 2px;
+    margin: 0 2px 4px;
+    border-radius: 1px;
+    background: var(--col-border);
+    overflow: hidden;
+}
+
+#search-progress div {
+    height: 100%;
+    width: 0;
+    background: var(--col-link);
+    transition: width 0.1s linear;
+}
+
 #search-results, #move-results {
     list-style: none;
     padding: 0;

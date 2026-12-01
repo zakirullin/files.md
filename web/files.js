@@ -432,96 +432,100 @@ async function syncLocalFileWithServer(path) {
         return;
     }
 
+    // Drain pending resyncs in a loop.
     isSyncingFileWithServer[path] = true;
     try {
-        let file = await (await getFileHandle(path)).getFile();
-        // TODO we might only need to send content when modifying
-        let content = await file.text();
-        let serverTimestamp = getServerFile(path)?.lastModified || 0;
-
-        let serverFile = {};
-        const clientLastModified = file.lastModified;
-        const { json, error } = await post('syncFile', {
-            path: path,
-            lastModified: serverTimestamp,
-            clientLastModified: clientLastModified,
-            // We take the last client timestamp known to the server. Server can
-            // decide whether the file was modified on client or not.
-            clientLastSynced: getServerFile(path)?.lastClientModified || 0,
-            content: content,
-        });
-        if (error) {
-            logError(`syncText ${path} failed:`, error);
-            if (window.currentEditor?.path === path) {
-                renderSyncStatus('error');
-            }
-            return;
-        }
-        // The server acked `content` - but only report "synced" if the source
-        // of truth still holds exactly that; edits made mid-flight stay orange
-        // until the next tick confirms them. In chat mode messages are written
-        // straight to the file (not through the editor), so compare against a
-        // fresh read of the file; for the editor, getCurrentContent() (not
-        // getValue()) because the `# Filename` header line is stripped from
-        // what is written and synced.
-        if (window.currentEditor?.path === path) {
-            const truth = (typeof isChat !== 'undefined' && isChat && path === CHAT_PATH)
-                ? await (await (await getFileHandle(path)).getFile()).text()
-                : getCurrentContent();
-            if (truth === content) {
-                lastSyncOkAt = Date.now();
-                renderSyncStatus('ok');
-            }
-        }
-
-        // For the cases when server was updated only on server, we move lastSyncedAt pointer,
-        // meaning that there are no "dirty" changes on client.
-        if (json.status === 'notModified') {
-            setServerFileLastClientModified(path, clientLastModified);
-            return;
-        }
-        if (json.status === 'updatedOnServer') {
-            // TODO maybe RC here? When file was updated, but during this time we already changed it
-            setServerFile(path, content, json.lastModified, clientLastModified);
-            log(`Moved lastModified for ${path} with timestamp ${json.lastModified}`, json);
-            saveServerFiles();
-            return;
-        }
-        // if status is "merged" or "ok", it means it means we have changes to write.
-        serverFile = json;
-
-        // File changed while in flight: don't overwrite it, resync so the server merges it.
-        const currentContent = await (await (await getFileHandle(path)).getFile()).text();
-        if (currentContent !== content) {
-            log(`${path} changed during sync, resyncing`);
-            needsResyncWithServer[path] = true;
-            return;
-        }
-
-        // We have either of these:
-        // 1) New file from server
-        // 2) Modified only on server
-        // 3) Merged on server
-        const lastClientModified = await writeIfContentIsDifferent(path, serverFile.content);
-        setServerFile(path, serverFile.content, serverFile.lastModified, lastClientModified);
-        log(`Saved server file for ${path} with timestamp ${serverFile.lastModified}`);
-        saveServerFiles();
-        if (path === editor.path) {
-            log('Opening file after sync');
-            await openFile(path);
-        }
-        if (path === editor2.path) {
-            log('Opening file after sync in editor2');
-            await openFile(path, true, 'editor2-textarea');
-        }
-        log('File synced with server');
+        do {
+            needsResyncWithServer[path] = false;
+            await syncFileWithServerOnce(path);
+        } while (needsResyncWithServer[path]);
     } finally {
         isSyncingFileWithServer[path] = false;
-        if (needsResyncWithServer[path]) {
-            needsResyncWithServer[path] = false;
-            await syncLocalFileWithServer(path);
+    }
+}
+
+async function syncFileWithServerOnce(path) {
+    let file = await (await getFileHandle(path)).getFile();
+    // TODO we might only need to send content when modifying
+    let content = await file.text();
+    let serverTimestamp = getServerFile(path)?.lastModified || 0;
+
+    let serverFile = {};
+    const clientLastModified = file.lastModified;
+    const { json, error } = await post('syncFile', {
+        path: path,
+        lastModified: serverTimestamp,
+        clientLastModified: clientLastModified,
+        // We take the last client timestamp known to the server. Server can
+        // decide whether the file was modified on client or not.
+        clientLastSynced: getServerFile(path)?.lastClientModified || 0,
+        content: content,
+    });
+    if (error) {
+        logError(`syncText ${path} failed:`, error);
+        if (window.currentEditor?.path === path) {
+            renderSyncStatus('error');
+        }
+        return;
+    }
+    // The server acked `content` - but only report "synced" if the source
+    // of truth still holds exactly that; edits made mid-flight stay orange
+    // until the next tick confirms them. In chat mode messages are written
+    // straight to the file (not through the editor), so compare against a
+    // fresh read of the file; for the editor, getCurrentContent() (not
+    // getValue()) because the `# Filename` header line is stripped from
+    // what is written and synced.
+    if (window.currentEditor?.path === path) {
+        const truth = (typeof isChat !== 'undefined' && isChat && path === CHAT_PATH)
+            ? await (await (await getFileHandle(path)).getFile()).text()
+            : getCurrentContent();
+        if (truth === content) {
+            lastSyncOkAt = Date.now();
+            renderSyncStatus('ok');
         }
     }
+
+    // For the cases when server was updated only on server, we move lastSyncedAt pointer,
+    // meaning that there are no "dirty" changes on client.
+    if (json.status === 'notModified') {
+        setServerFileLastClientModified(path, clientLastModified);
+        return;
+    }
+    if (json.status === 'updatedOnServer') {
+        // TODO maybe RC here? When file was updated, but during this time we already changed it
+        setServerFile(path, content, json.lastModified, clientLastModified);
+        log(`Moved lastModified for ${path} with timestamp ${json.lastModified}`, json);
+        saveServerFiles();
+        return;
+    }
+    // if status is "merged" or "ok", it means it means we have changes to write.
+    serverFile = json;
+
+    // File changed while in flight: don't overwrite it, resync so the server merges it.
+    const currentContent = await (await (await getFileHandle(path)).getFile()).text();
+    if (currentContent !== content) {
+        log(`${path} changed during sync, resyncing`);
+        needsResyncWithServer[path] = true;
+        return;
+    }
+
+    // We have either of these:
+    // 1) New file from server
+    // 2) Modified only on server
+    // 3) Merged on server
+    const lastClientModified = await writeIfContentIsDifferent(path, serverFile.content);
+    setServerFile(path, serverFile.content, serverFile.lastModified, lastClientModified);
+    log(`Saved server file for ${path} with timestamp ${serverFile.lastModified}`);
+    saveServerFiles();
+    if (path === editor.path) {
+        log('Opening file after sync');
+        await openFile(path);
+    }
+    if (path === editor2.path) {
+        log('Opening file after sync in editor2');
+        await openFile(path, true, 'editor2-textarea');
+    }
+    log('File synced with server');
 }
 
 async function syncMediaFiles() {
