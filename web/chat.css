@@ -37,7 +37,6 @@
     background: var(--col-bg-alt);
     padding: 4px 8px 4px 36px;
     position: relative;
-    animation: slideIn 0.3s ease-out;
     cursor: pointer;
     transition: background-color 0.2s;
     width: min(720px, 100%);
@@ -116,14 +115,24 @@
 }
 
 
+.message.is-new {
+    animation: slideIn 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
 @keyframes slideIn {
     from {
         opacity: 0;
-        transform: translateY(20px);
+        transform: translateY(8px);
     }
     to {
         opacity: 1;
         transform: translateY(0);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .message.is-new {
+        animation: none;
     }
 }
 

@@ -9,6 +9,10 @@ const micChatBtn = document.getElementById('mic-chat');
 const MAX_TITLE_LENGTH = 100;
 const RECENT_FILES = 1;
 
+// Messages currently in the DOM, to append new ones without a full re-render.
+let renderedMessageKeys = [];
+let renderedRecentButtons = null;
+
 // Cache of the last Chat.md content we rendered from. renderMessages skips
 // work when the file's content hasn't changed.
 let lastChatText = null;
@@ -82,7 +86,7 @@ async function sendToChat() {
     if (allMessages.length > 0) {
         allMessages[allMessages.length - 1].classList.add('actions-shown');
     }
-    scrollToBottom();
+    scrollToBottom(true);
 
     if (toJournalAndChat) {
         // Reload from disk so the journal file/dir shows up, then blink its row.
@@ -181,7 +185,7 @@ async function toggleMicRecording() {
 
             chatIsClean = false;
             await renderMessages();
-            scrollToBottom();
+            scrollToBottom(true);
         } catch (err) {
             logError('Error saving voice message:', err);
             alert('Error saving voice message: ' + err.message);
@@ -215,8 +219,8 @@ async function openChat() {
         chatInput.focus();
     }
     isChat = true;
-    await renderMessages();
-    scrollToBottom();
+    const result = await renderMessages();
+    scrollToBottom(result === 'appended');
 }
 
 async function openChatModal() {
@@ -372,6 +376,7 @@ async function saveMessagesToChat(messages) {
     await write(CHAT_PATH, content);
     markSyncDirty();
     lastChatText = content;
+    renderedMessageKeys = messages.map(m => `${m.timestamp}|${m.done}|${m.text}`);
 }
 
 // Toggle the checkbox marker on a single chat line in place.
@@ -405,6 +410,8 @@ async function toggleChatMessage(timestamp, text, done) {
     await writable.close();
     markSyncDirty();
     lastChatText = content;
+    const i = renderedMessageKeys.indexOf(`${timestamp}|${!done}|${text}`);
+    if (i !== -1) renderedMessageKeys[i] = `${timestamp}|${done}|${text}`;
 }
 
 function initChat() {
@@ -417,10 +424,10 @@ function initChat() {
     });
 }
 
-function scrollToBottom() {
+function scrollToBottom(smooth = false) {
     setTimeout(function () {
-        chat.scrollTop = chat.scrollHeight;
-    }, 100);
+        chat.scrollTo({top: chat.scrollHeight, behavior: smooth ? 'smooth' : 'auto'});
+    }, smooth ? 0 : 100);
 }
 
 function escapeHtml(unsafe) {
@@ -575,7 +582,7 @@ async function moveFromChat(text, callback) {
     await saveMessagesToChat(filteredMessages);
 }
 
-function attachEventListeners() {
+function attachChatListeners() {
     document.addEventListener('keydown', function (e) {
         if (isMetaKey(e) && e.key === 'a') {
             const searchModal = document.getElementById('search');
@@ -786,8 +793,17 @@ function attachEventListeners() {
     //         }
     //     });
     // });
+}
 
-    chat.querySelectorAll('.complete-btn').forEach(btn => {
+let chatListenersAttached = false;
+
+function attachEventListeners(root = chat) {
+    if (!chatListenersAttached) {
+        chatListenersAttached = true;
+        attachChatListeners();
+    }
+
+    root.querySelectorAll('.complete-btn').forEach(btn => {
         btn.addEventListener('mousedown', function (e) { e.stopPropagation(); });
         btn.addEventListener('click', async function (e) {
             e.stopPropagation();
@@ -803,7 +819,7 @@ function attachEventListeners() {
         });
     });
 
-    chat.querySelectorAll('.to-file-btn').forEach(btn => {
+    root.querySelectorAll('.to-file-btn').forEach(btn => {
         btn.addEventListener('click', function (e) {
             e.stopPropagation();
             const searchModalElement = document.getElementById('search');
@@ -820,7 +836,7 @@ function attachEventListeners() {
         });
     });
 
-    chat.querySelectorAll('.to-journal-btn').forEach(btn => {
+    root.querySelectorAll('.to-journal-btn').forEach(btn => {
         btn.addEventListener('click', async function (e) {
             e.stopPropagation();
             const selectedMessages = document.querySelectorAll('.message.selected');
@@ -860,7 +876,7 @@ function attachEventListeners() {
         });
     });
 
-    chat.querySelectorAll('.to-checklist-btn').forEach(btn => {
+    root.querySelectorAll('.to-checklist-btn').forEach(btn => {
         btn.addEventListener('click', async function (e) {
             e.stopPropagation();
             const selectedMessages = document.querySelectorAll('.message.selected');
@@ -905,7 +921,7 @@ function attachEventListeners() {
         });
     });
 
-    chat.querySelectorAll('.to-archive-btn').forEach(btn => {
+    root.querySelectorAll('.to-archive-btn').forEach(btn => {
         btn.addEventListener('click', async function (e) {
             e.stopPropagation();
             const selectedMessages = document.querySelectorAll('.message.selected');
@@ -942,7 +958,7 @@ function attachEventListeners() {
         });
     });
 
-    chat.querySelectorAll('.to-recent-btn').forEach(btn => {
+    root.querySelectorAll('.to-recent-btn').forEach(btn => {
         btn.addEventListener('click', async function (e) {
             e.stopPropagation();
             const selectedMessages = document.querySelectorAll('.message.selected');
@@ -984,7 +1000,7 @@ function attachEventListeners() {
     });
 
     // Enable editing on double-click
-    chat.querySelectorAll('.message-content').forEach(content => {
+    root.querySelectorAll('.message-content').forEach(content => {
         content.addEventListener('dblclick', function (e) {
             e.stopPropagation();
             this.style.pointerEvents = 'auto';
@@ -998,7 +1014,7 @@ async function renderMessages() {
     const { messages, text } = await parseMessagesFromChat();
     if (text === lastChatText) {
         log('Chat unchanged, skipping render');
-        return;
+        return 'unchanged';
     }
     lastChatText = text;
     log(`Loaded ${messages.length} messages from ${CHAT_PATH}`);
@@ -1010,7 +1026,8 @@ async function renderMessages() {
                 <div class="empty-title">Free your mind</div>
             </div>
         `;
-        return;
+        renderedMessageKeys = [];
+        return 'full';
     }
 
     const recentFiles = getRecentlyModifiedFiles(RECENT_FILES);
@@ -1023,8 +1040,34 @@ async function renderMessages() {
     </div>
     `).join('');
 
-    // add own class every other message
-    chat.innerHTML = messages.map((message, i) => `
+    const keys = messages.map(m => `${m.timestamp}|${m.done}|${m.text}`);
+    const prevKeys = renderedMessageKeys;
+    renderedMessageKeys = keys;
+    const prevButtons = renderedRecentButtons;
+    renderedRecentButtons = recentFilesButtons;
+
+    const isAppend = prevKeys.length > 0 && keys.length > prevKeys.length &&
+        prevButtons === recentFilesButtons &&
+        prevKeys.every((key, i) => key === keys[i]) &&
+        chat.querySelectorAll('.message').length === prevKeys.length;
+    if (isAppend) {
+        for (let i = prevKeys.length; i < messages.length; i++) {
+            chat.insertAdjacentHTML('beforeend', messageHtml(messages[i], i, recentFilesButtons));
+            const el = chat.lastElementChild;
+            el.classList.add('is-new');
+            attachEventListeners(el);
+        }
+        return 'appended';
+    }
+
+    chat.innerHTML = messages.map((message, i) => messageHtml(message, i, recentFilesButtons)).join('');
+    attachEventListeners();
+    return 'full';
+}
+
+// Own class every other message.
+function messageHtml(message, i, recentFilesButtons) {
+    return `
         <div class="message ${i % 2 === 1 ? 'own' : ''}${message.done ? ' completed' : ''}" data-text="${escapeHtml(message.text)}" data-timestamp="${message.timestamp}">
             <button class="complete-btn" title="Mark as done">
                 <svg width="22" height="22" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -1115,7 +1158,5 @@ async function renderMessages() {
                 </div>
             </div>
         </div>
-    `).join('');
-
-    attachEventListeners();
+    `;
 }
