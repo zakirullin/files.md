@@ -41,10 +41,20 @@ function initEditor(el) {
             // Cmd-Backspace gets stuck at the line start instead of joining
             // with the previous line. Fall back to delCharBefore there.
             'Cmd-Backspace': cm => {
-                if (cm.somethingSelected() || cm.getCursor().ch > 0) {
+                if (cm.somethingSelected()) {
                     return CodeMirror.Pass;
                 }
-                cm.execCommand('delCharBefore');
+                if (cm.getCursor().ch === 0) {
+                    cm.execCommand('delCharBefore');
+                    return;
+                }
+                cm.execCommand('delWrappedLineLeft');
+                // Don't leave a bare list/checkbox marker behind
+                const cur = cm.getCursor();
+                const before = cm.getLine(cur.line).slice(0, cur.ch);
+                if (/^\s*([-*+]|\d+[.)])\s*(\[[ xX]?\]\s*)?$/.test(before)) {
+                    cm.replaceRange('', {line: cur.line, ch: 0}, cur, '+delete');
+                }
             },
         },
         hintOptions: {
