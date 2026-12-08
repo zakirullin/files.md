@@ -118,7 +118,7 @@ The auth token lives in an HttpOnly cookie, so JS can't see it directly. Instead
 
 If the server later 401s, the stamp stays - but the request will simply fail and no sync state advances, so we don't need to clear it.
 
-## File deletion propogation across clients
+## File deletion propagation across clients
 
 A delete on one device has to travel through the server and reach every other device that still holds the file. The mechanism is an append-only `fslog` on disk: every server-side `userFS.Del` writes a `<ts> del <abs-path>` row, and every `/syncFilenames` response carries the deletes a given client hasn't seen yet.
 
