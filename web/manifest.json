@@ -13,7 +13,7 @@
     },
     {
       "purpose": "maskable",
-      "src": "https://app.files.md/img/icon_small.png",
+      "src": "https://app.files.md/img/icon_maskable_small.png",
       "sizes": "192x192",
       "type": "image/png"
     },
@@ -24,7 +24,7 @@
     },
     {
       "purpose": "maskable",
-      "src": "https://app.files.md/img/icon.png",
+      "src": "https://app.files.md/img/icon_maskable.png",
       "sizes": "512x512",
       "type": "image/png"
     }

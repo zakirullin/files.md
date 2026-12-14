@@ -8,6 +8,8 @@ const urlsToCache = [
     '/favicon.svg',
     '/img/icon.png',
     '/img/icon_small.png',
+    '/img/icon_maskable.png',
+    '/img/icon_maskable_small.png',
     '/manifest.json',
     '/app.css',
     '/lib/normalize.css',
