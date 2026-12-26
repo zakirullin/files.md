@@ -394,3 +394,32 @@ test('complete-btn toggles a message containing double quotes', async ({page}) =
     }).toMatch(/^- \[x\] `\d{2}:\d{2}` ask about "uuid": "019e4eea-32b1-7c08-a000-3a1ecd0a6c07"\s*$/m);
     expect(errors).toEqual([]);
 });
+
+const DATE_HEADER = '#### 26 December, Saturday';
+
+async function moveToFile(page, path, existing, messages) {
+    return page.evaluate(async ({path, existing, messages, header}) => {
+        await write(path, existing);
+        for (const msg of messages) {
+            await addHeaderAndText(path, header, msg, true, false);
+        }
+        return read(path);
+    }, {path, existing, messages, header: DATE_HEADER});
+}
+
+test('messages moved to a file follow each other under the date heading', async ({page}) => {
+    const content = await moveToFile(page, '/Gamedev.md', '# Emotions\nSome text\n\nMore text', ['Test1', 'Test2']);
+    expect(content).toBe(`${DATE_HEADER}\nTest1\nTest2\n\n# Emotions\nSome text\n\nMore text`);
+});
+
+test('date section ends at a higher level heading', async ({page}) => {
+    const existing = `${DATE_HEADER}\nTest1\n\n## Notes\nText`;
+    const content = await moveToFile(page, '/Notes.md', existing, ['Test2']);
+    expect(content).toBe(`${DATE_HEADER}\nTest1\nTest2\n\n## Notes\nText`);
+});
+
+test('deeper heading stays inside the date section', async ({page}) => {
+    const existing = `${DATE_HEADER}\nTest1\n##### Sub\nText\n\n# Other`;
+    const content = await moveToFile(page, '/Notes.md', existing, ['Test2']);
+    expect(content).toBe(`${DATE_HEADER}\nTest1\n##### Sub\nText\nTest2\n\n# Other`);
+});

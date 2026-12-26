@@ -156,16 +156,20 @@ async function addHeaderAndText(path, header, text, atStart = false, withTimesta
         if (headerIndex === -1) {
             result = `${header}\n${formattedContent}\n\n${existingContent}`;
         } else {
-            // Find where to insert (after the last line belonging to this header)
-            let insertIndex = headerIndex + 1;
-
-            // Look for the next header or end of content
+            // Section ends at the next heading of the same or higher level
+            const level = header.match(/^#*/)[0].length;
+            let insertIndex = lines.length;
             for (let i = headerIndex + 1; i < lines.length; i++) {
-                if (lines[i].startsWith("###")) {
+                const m = lines[i].match(/^(#{1,6})\s/);
+                if (m && m[1].length <= level) {
                     insertIndex = i;
                     break;
                 }
-                insertIndex = i + 1;
+            }
+
+            // Insert right after the section's last non-empty line
+            while (insertIndex > headerIndex + 1 && lines[insertIndex - 1].trim() === "") {
+                insertIndex--;
             }
 
             // Insert the new content
